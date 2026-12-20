@@ -1,0 +1,168 @@
+blueprint:
+  name: Wardrobe Door Lights
+  description: >-
+    Turns wardrobe lights on when any selected door is open, and off only when
+    every selected door is closed. Closing one door leaves the lights on if
+    another door is still open.
+
+    A door sensor that is unavailable or unknown does not count as closed, so
+    the lights stay as they are unless another door is open. Home Assistant
+    start, and a sensor coming back from unavailable, set the lights to match
+    the current door state.
+
+    An optional off delay waits after the last door closes. An optional max-on
+    time turns the lights off if a door is left open. Leave either value at 0
+    to disable it. Opening a door always turns the lights on immediately.
+  domain: automation
+  author: vijayarajng
+  homeassistant:
+    min_version: 2024.6.0
+  input:
+    door_sensors:
+      name: Door sensors
+      description: >-
+        Select both wardrobe door sensors. The lights turn on if any of these
+        is open, and turn off only when every one of them is closed.
+      selector:
+        entity:
+          domain: binary_sensor
+          multiple: true
+    wardrobe_lights:
+      name: Wardrobe lights
+      description: Lights or switches to control, for example a wardrobe LED strip.
+      selector:
+        entity:
+          domain:
+            - light
+            - switch
+          multiple: true
+    off_delay:
+      name: Off delay
+      description: >-
+        Seconds to wait after every door is closed before turning the lights
+        off. Use 0 to turn them off immediately.
+      default: 0
+      selector:
+        number:
+          min: 0
+          max: 300
+          step: 1
+          unit_of_measurement: seconds
+          mode: slider
+    max_on_time:
+      name: Max on time
+      description: >-
+        Seconds to leave the lights on if a door stays open. Use 0 to leave
+        them on for as long as a door is open. Opening either door restarts
+        this timer.
+      default: 0
+      selector:
+        number:
+          min: 0
+          max: 3600
+          step: 10
+          unit_of_measurement: seconds
+          mode: slider
+
+mode: restart
+max_exceeded: silent
+
+variables:
+  door_sensors: !input door_sensors
+  target_ents: !input wardrobe_lights
+  max_on_seconds: !input max_on_time
+
+triggers:
+  - trigger: state
+    entity_id: !input door_sensors
+    # Ignore attribute-only updates such as battery reports. Those would
+    # otherwise restart the off delay or max-on timer.
+    to:
+    id: door
+  - trigger: homeassistant
+    event: start
+    id: reconcile
+
+actions:
+  - if:
+      - condition: trigger
+        id: reconcile
+    then:
+      - wait_template: >-
+          {{ expand(door_sensors) | list | length > 0
+             and (expand(door_sensors)
+                  | selectattr('state', 'in', ['on', 'off'])
+                  | list
+                  | length
+                  == expand(door_sensors) | list | length) }}
+        timeout: "00:02:00"
+        continue_on_timeout: true
+
+  - variables:
+      any_door_open: >-
+        {{ expand(door_sensors) | selectattr('state', 'eq', 'on') | list | length > 0 }}
+      all_doors_closed: >-
+        {{ expand(door_sensors) | list | length > 0
+           and (expand(door_sensors) | selectattr('state', '!=', 'off') | list | length == 0) }}
+
+  - choose:
+      - conditions:
+          - condition: template
+            value_template: "{{ any_door_open }}"
+        sequence:
+          - if:
+              - condition: template
+                value_template: >-
+                  {{ expand(target_ents) | selectattr('state', 'eq', 'off') | list | length > 0 }}
+            then:
+              - action: homeassistant.turn_on
+                target:
+                  entity_id: >-
+                    {{ expand(target_ents)
+                       | selectattr('state', 'eq', 'off')
+                       | map(attribute='entity_id')
+                       | list }}
+          - if:
+              - condition: template
+                value_template: "{{ max_on_seconds | int(0) > 0 }}"
+            then:
+              - delay:
+                  seconds: "{{ max_on_seconds | int(0) }}"
+              - if:
+                  - condition: template
+                    value_template: >-
+                      {{ expand(target_ents) | selectattr('state', 'eq', 'on') | list | length > 0 }}
+                then:
+                  - action: homeassistant.turn_off
+                    target:
+                      entity_id: >-
+                        {{ expand(target_ents)
+                           | selectattr('state', 'eq', 'on')
+                           | map(attribute='entity_id')
+                           | list }}
+
+      - conditions:
+          - condition: template
+            value_template: "{{ all_doors_closed }}"
+        sequence:
+          - delay:
+              seconds: !input off_delay
+          - condition: template
+            value_template: >-
+              {{ expand(door_sensors) | list | length > 0
+                 and (expand(door_sensors)
+                      | selectattr('state', '!=', 'off')
+                      | list
+                      | length == 0) }}
+          - if:
+              - condition: template
+                value_template: >-
+                  {{ expand(target_ents) | selectattr('state', 'eq', 'on') | list | length > 0 }}
+            then:
+              - action: homeassistant.turn_off
+                target:
+                  entity_id: >-
+                    {{ expand(target_ents)
+                       | selectattr('state', 'eq', 'on')
+                       | map(attribute='entity_id')
+                       | list }}

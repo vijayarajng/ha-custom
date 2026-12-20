@@ -1,0 +1,196 @@
+blueprint:
+  name: Plant Lamp Daily Cycle
+  description: >-
+    Turns a plant lamp on for a fixed daily window, then off.
+
+    At the start time the socket turns on. After the duration it turns off.
+    The default duration is 12 hours. If the window crosses midnight, the off
+    time falls on the next day.
+
+    The socket countdown is optional. If you select the matching Zigbee2MQTT
+    countdown, it is armed as a safety off. On this power strip the countdown
+    flips the socket when it ends, so it is set only after the lamp is on.
+    Turning the lamp off clears the countdown, so a leftover timer cannot turn
+    the lamp back on. If the countdown is left empty, Home Assistant alone
+    turns the lamp off at the end of the window. If Home Assistant is down at
+    that time, the lamp stays on until Home Assistant starts again and corrects
+    the socket.
+
+    A manual off during the window stays off until the next start time.
+    Home Assistant start, and the socket coming back from unavailable, set the
+    lamp to the state the schedule expects at that moment. A restart or
+    reconnect during the window turns the lamp back on.
+
+    Pick the socket switch. If you use a countdown, pick the countdown number
+    for that same socket, for example the L1 switch and Countdown l1.
+  domain: automation
+  author: vijayarajng
+  homeassistant:
+    min_version: 2024.6.0
+  input:
+    lamp_switch:
+      name: Plant lamp socket
+      description: Switch for the power-strip socket the plant lamp is plugged into.
+      selector:
+        entity:
+          domain: switch
+    countdown_number:
+      name: Socket countdown
+      description: >-
+        Optional. Zigbee2MQTT countdown number for the same socket. Leave this
+        empty to let Home Assistant handle the off time by itself. The value is
+        in seconds, and the maximum this strip accepts is 43200.
+      default: ""
+      selector:
+        entity:
+          domain: number
+    start_time:
+      name: Start time
+      description: Time of day the lamp turns on. Use a whole minute.
+      default: "07:00:00"
+      selector:
+        time:
+    duration_hours:
+      name: On duration
+      description: How long the lamp stays on. The strip countdown can cover up to 12 hours.
+      default: 12
+      selector:
+        number:
+          min: 0.5
+          max: 12
+          step: 0.5
+          unit_of_measurement: hours
+          mode: slider
+
+mode: queued
+max: 10
+
+variables:
+  lamp_switch: !input lamp_switch
+  countdown_number: !input countdown_number
+  use_countdown: "{{ countdown_number is string and countdown_number.startswith('number.') }}"
+  start_time: !input start_time
+  duration_hours: !input duration_hours
+  duration_s: "{{ [((duration_hours | float) * 3600) | int, 43200] | min }}"
+  start_s: >-
+    {% set parts = start_time.split(':') %}
+    {{ parts[0] | int * 3600 + parts[1] | int * 60 }}
+  now_s: "{{ now().hour * 3600 + now().minute * 60 + now().second }}"
+  elapsed_s: "{{ (now_s | int - start_s | int) % 86400 }}"
+  in_window: "{{ (elapsed_s | int) < (duration_s | int) }}"
+  remaining_s: "{{ [duration_s | int - elapsed_s | int, 0] | max }}"
+  start_hm: "{{ '%02d:%02d' | format(start_s | int // 3600, (start_s | int % 3600) // 60) }}"
+  off_s: "{{ (start_s | int + duration_s | int) % 86400 }}"
+  off_hm: "{{ '%02d:%02d' | format(off_s | int // 3600, (off_s | int % 3600) // 60) }}"
+
+triggers:
+  - trigger: time_pattern
+    minutes: "*"
+    id: minute
+  - trigger: homeassistant
+    event: start
+    id: reconcile
+  - trigger: state
+    entity_id: !input lamp_switch
+    from: "unavailable"
+    id: reconcile
+  - trigger: state
+    entity_id: !input lamp_switch
+    to: "off"
+    id: lamp_off
+  - trigger: state
+    entity_id: !input lamp_switch
+    to: "on"
+    id: lamp_on
+
+actions:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: minute
+          - condition: template
+            value_template: "{{ now().strftime('%H:%M') == start_hm }}"
+        sequence: &ensure_on
+          - wait_template: "{{ states(lamp_switch) in ['on', 'off'] }}"
+            timeout: "00:02:00"
+            continue_on_timeout: true
+          - if:
+              - condition: template
+                value_template: "{{ not is_state(lamp_switch, 'on') }}"
+            then:
+              - action: switch.turn_on
+                target:
+                  entity_id: !input lamp_switch
+              - wait_template: "{{ is_state(lamp_switch, 'on') }}"
+                timeout: "00:00:20"
+                continue_on_timeout: true
+          - if:
+              - condition: template
+                value_template: "{{ use_countdown and is_state(lamp_switch, 'on') and (remaining_s | int) >= 1 }}"
+            then:
+              - action: number.set_value
+                target:
+                  entity_id: "{{ countdown_number }}"
+                data:
+                  value: "{{ remaining_s | int }}"
+
+      - conditions:
+          - condition: trigger
+            id: minute
+          - condition: template
+            value_template: "{{ now().strftime('%H:%M') == off_hm }}"
+        sequence: &ensure_off
+          - if:
+              - condition: template
+                value_template: "{{ is_state(lamp_switch, 'on') }}"
+            then:
+              - action: switch.turn_off
+                target:
+                  entity_id: !input lamp_switch
+          - if:
+              - condition: template
+                value_template: "{{ use_countdown }}"
+            then:
+              - action: number.set_value
+                target:
+                  entity_id: "{{ countdown_number }}"
+                data:
+                  value: 0
+
+      - conditions:
+          - condition: trigger
+            id: reconcile
+          - condition: template
+            value_template: "{{ in_window }}"
+        sequence: *ensure_on
+
+      - conditions:
+          - condition: trigger
+            id: reconcile
+          - condition: template
+            value_template: "{{ not in_window }}"
+        sequence: *ensure_off
+
+      - conditions:
+          - condition: trigger
+            id: lamp_off
+          - condition: template
+            value_template: "{{ use_countdown }}"
+        sequence:
+          - action: number.set_value
+            target:
+              entity_id: "{{ countdown_number }}"
+            data:
+              value: 0
+
+      - conditions:
+          - condition: trigger
+            id: lamp_on
+          - condition: template
+            value_template: "{{ use_countdown and in_window and (remaining_s | int) >= 1 }}"
+        sequence:
+          - action: number.set_value
+            target:
+              entity_id: "{{ countdown_number }}"
+            data:
+              value: "{{ remaining_s | int }}"
