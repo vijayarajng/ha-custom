@@ -4,13 +4,14 @@ blueprint:
     Turns a plant lamp on for a fixed daily window, then off.
 
     At the start time the socket turns on. After the duration it turns off.
-    The default duration is 12 hours. If the window crosses midnight, the off
-    time falls on the next day.
+    The default duration is 12 hours, and it can be up to 23.5 hours. If the
+    window crosses midnight, the off time falls on the next day.
 
     The socket countdown is optional, for plugs and strips that expose one. If
     you select the matching Zigbee2MQTT countdown, it is armed as a safety off.
     It is expected to flip the socket when it ends, as Tuya countdowns do, so
-    it is set only after the lamp is on.
+    it is set only after the lamp is on. Countdowns top out at 12 hours, so for
+    a longer window it is armed 12 hours before the off time.
     Turning the lamp off clears the countdown, so a leftover timer cannot turn
     the lamp back on. If the countdown is left empty, Home Assistant alone
     turns the lamp off at the end of the window. If Home Assistant is down at
@@ -53,12 +54,12 @@ blueprint:
         time:
     duration_hours:
       name: On duration
-      description: How long the lamp stays on. The strip countdown can cover up to 12 hours.
+      description: How long the lamp stays on each day.
       default: 12
       selector:
         number:
           min: 0.5
-          max: 12
+          max: 23.5
           step: 0.5
           unit_of_measurement: hours
           mode: slider
@@ -72,7 +73,7 @@ variables:
   use_countdown: "{{ countdown_number is string and countdown_number.startswith('number.') }}"
   start_time: !input start_time
   duration_hours: !input duration_hours
-  duration_s: "{{ [((duration_hours | float) * 3600) | int, 43200] | min }}"
+  duration_s: "{{ ((duration_hours | float) * 3600) | int }}"
   start_s: >-
     {% set parts = start_time.split(':') %}
     {{ parts[0] | int * 3600 + parts[1] | int * 60 }}
@@ -83,6 +84,9 @@ variables:
   start_hm: "{{ '%02d:%02d' | format(start_s | int // 3600, (start_s | int % 3600) // 60) }}"
   off_s: "{{ (start_s | int + duration_s | int) % 86400 }}"
   off_hm: "{{ '%02d:%02d' | format(off_s | int // 3600, (off_s | int % 3600) // 60) }}"
+  can_arm: "{{ use_countdown and (remaining_s | int) >= 1 and (remaining_s | int) <= 43200 }}"
+  arm_s: "{{ (off_s | int - 43200) % 86400 }}"
+  arm_hm: "{{ '%02d:%02d' | format(arm_s | int // 3600, (arm_s | int % 3600) // 60) }}"
 
 triggers:
   - trigger: time_pattern
@@ -127,7 +131,7 @@ actions:
                 continue_on_timeout: true
           - if:
               - condition: template
-                value_template: "{{ use_countdown and is_state(lamp_switch, 'on') and (remaining_s | int) >= 1 }}"
+                value_template: "{{ can_arm and is_state(lamp_switch, 'on') }}"
             then:
               - action: number.set_value
                 target:
@@ -160,6 +164,21 @@ actions:
 
       - conditions:
           - condition: trigger
+            id: minute
+          - condition: template
+            value_template: >-
+              {{ use_countdown and (duration_s | int) > 43200
+                 and now().strftime('%H:%M') == arm_hm
+                 and is_state(lamp_switch, 'on') }}
+        sequence:
+          - action: number.set_value
+            target:
+              entity_id: "{{ countdown_number }}"
+            data:
+              value: "{{ [remaining_s | int, 43200] | min }}"
+
+      - conditions:
+          - condition: trigger
             id: reconcile
           - condition: template
             value_template: "{{ in_window }}"
@@ -188,7 +207,7 @@ actions:
           - condition: trigger
             id: lamp_on
           - condition: template
-            value_template: "{{ use_countdown and in_window and (remaining_s | int) >= 1 }}"
+            value_template: "{{ in_window and can_arm }}"
         sequence:
           - action: number.set_value
             target:
