@@ -7,9 +7,10 @@ blueprint:
     The default duration is 12 hours. If the window crosses midnight, the off
     time falls on the next day.
 
-    The socket countdown is optional. If you select the matching Zigbee2MQTT
-    countdown, it is armed as a safety off. On this power strip the countdown
-    flips the socket when it ends, so it is set only after the lamp is on.
+    The socket countdown is optional, for plugs and strips that expose one. If
+    you select the matching Zigbee2MQTT countdown, it is armed as a safety off.
+    It is expected to flip the socket when it ends, as Tuya countdowns do, so
+    it is set only after the lamp is on.
     Turning the lamp off clears the countdown, so a leftover timer cannot turn
     the lamp back on. If the countdown is left empty, Home Assistant alone
     turns the lamp off at the end of the window. If Home Assistant is down at
@@ -21,8 +22,8 @@ blueprint:
     lamp to the state the schedule expects at that moment. A restart or
     reconnect during the window turns the lamp back on.
 
-    Pick the socket switch. If you use a countdown, pick the countdown number
-    for that same socket, for example the L1 switch and Countdown l1.
+    Pick the plug or socket switch. If you use a countdown, pick the countdown
+    number for that same socket, for example the L1 switch and Countdown l1.
   domain: automation
   author: vijayarajng
   homeassistant:
@@ -30,7 +31,7 @@ blueprint:
   input:
     lamp_switch:
       name: Plant lamp socket
-      description: Switch for the power-strip socket the plant lamp is plugged into.
+      description: Switch for the plug or socket the plant lamp is plugged into.
       selector:
         entity:
           domain: switch
@@ -38,8 +39,8 @@ blueprint:
       name: Socket countdown
       description: >-
         Optional. Zigbee2MQTT countdown number for the same socket. Leave this
-        empty to let Home Assistant handle the off time by itself. The value is
-        in seconds, and the maximum this strip accepts is 43200.
+        empty to let Home Assistant handle the off time by itself, for example
+        on a plug with no countdown. The value is in seconds, capped at 43200.
       default: ""
       selector:
         entity:
