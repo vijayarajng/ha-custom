@@ -1,14 +1,15 @@
 blueprint:
   name: Wardrobe Door Lights
   description: >-
-    Turns wardrobe lights on when any selected door is open, and off only when
-    every selected door is closed. Closing one door leaves the lights on if
-    another door is still open.
+    Turns wardrobe lights on when any selected door opens, and off only after a
+    door closes and every selected door is then closed. Closing one door leaves
+    the lights on if another door is still open.
 
-    A door sensor that is unavailable or unknown does not count as closed, so
-    the lights stay as they are unless another door is open. Home Assistant
-    start, and a sensor coming back from unavailable, set the lights to match
-    the current door state.
+    A door sensor that is unavailable or unknown does not count as closed.
+    Home Assistant start turns the lights on if a door is open, and leaves them
+    alone if both doors are closed. A sensor coming back from unavailable or
+    unknown does not turn the lights off. A manual on while both doors are
+    closed stays on until a door is opened and then closed.
 
     An optional off delay waits after the last door closes. An optional max-on
     time turns the lights off if a door is left open. Leave either value at 0
@@ -22,7 +23,8 @@ blueprint:
       name: Door sensors
       description: >-
         Select both wardrobe door sensors. The lights turn on if any of these
-        is open, and turn off only when every one of them is closed.
+        opens, and turn off only after a door closes and every one of them is
+        closed.
       selector:
         entity:
           domain: binary_sensor
@@ -75,10 +77,13 @@ variables:
 triggers:
   - trigger: state
     entity_id: !input door_sensors
-    # Ignore attribute-only updates such as battery reports. Those would
-    # otherwise restart the off delay or max-on timer.
-    to:
-    id: door
+    to: "on"
+    id: door_opened
+  - trigger: state
+    entity_id: !input door_sensors
+    from: "on"
+    to: "off"
+    id: door_closed
   - trigger: homeassistant
     event: start
     id: reconcile
@@ -142,6 +147,8 @@ actions:
                            | list }}
 
       - conditions:
+          - condition: trigger
+            id: door_closed
           - condition: template
             value_template: "{{ all_doors_closed }}"
         sequence:
