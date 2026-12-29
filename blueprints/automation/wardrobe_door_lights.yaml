@@ -67,7 +67,6 @@ blueprint:
           mode: slider
 
 mode: restart
-max_exceeded: silent
 
 variables:
   door_sensors: !input door_sensors

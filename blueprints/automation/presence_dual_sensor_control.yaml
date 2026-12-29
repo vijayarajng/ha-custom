@@ -42,7 +42,6 @@ blueprint:
           mode: slider
 
 mode: restart
-max_exceeded: silent
 
 variables:
   # Capture the input entities into a variable so we can use them in templates
